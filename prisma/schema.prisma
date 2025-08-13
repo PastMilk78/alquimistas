@@ -1,0 +1,339 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// =============
+// Enums
+// =============
+
+enum Role {
+  ADMIN
+  RECEPCION
+  TECNICO
+  MEDICO
+}
+
+enum AreaType {
+  INMUNO
+  BH
+  URO
+  QUIMICA
+  HEMOSTASIS
+  BACTERIOLOGIA
+  MICROBIOLOGIA
+  OTRO
+}
+
+enum Priority {
+  NORMAL
+  URGENTE
+  VIP
+}
+
+enum OrderStatus {
+  PENDIENTE
+  EN_PROCESO
+  COMPLETADO
+  ENTREGADO
+  CANCELADO
+}
+
+enum DataType {
+  TEXT
+  NUMBER
+  BOOLEAN
+  DATE
+  ENUM
+}
+
+enum Sex {
+  MASCULINO
+  FEMENINO
+  OTRO
+}
+
+// =============
+// Core entidades multi-sucursal
+// =============
+
+model Branch {
+  id           String       @id @default(cuid())
+  slug         String       @unique
+  name         String
+  address      String?
+  phone        String?
+  isActive     Boolean      @default(true)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  areas        Area[]
+  users        UserBranch[]
+  instruments  Instrument[]
+  orders       Order[]
+  conversations Conversation[]
+}
+
+model Area {
+  id           String      @id @default(cuid())
+  type         AreaType
+  name         String
+  isActive     Boolean     @default(true)
+
+  branchId     String
+  branch       Branch      @relation(fields: [branchId], references: [id])
+
+  tests        TestDefinition[]
+  instruments  Instrument[]
+  members      UserArea[]
+  assignedItems OrderItem[] @relation("AreaAssignedItems")
+  conversations Conversation[]
+}
+
+model User {
+  id            String        @id @default(cuid())
+  email         String        @unique
+  name          String
+  role          Role
+  passwordHash  String
+  isActive      Boolean       @default(true)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  branches      UserBranch[]
+  areas         UserArea[]
+
+  createdOrders Order[]       @relation("OrderCreatedBy")
+  collectedSamples Sample[]    @relation("SampleCollectedBy")
+  validatedResults ResultValue[] @relation("ResultValidatedBy")
+  messages      Message[]
+  conversations UserConversation[]
+  auditLogs     AuditLog[]
+  createdConversations Conversation[] @relation("ConversationCreatedBy")
+}
+
+model UserBranch {
+  id        String  @id @default(cuid())
+  userId    String
+  branchId  String
+
+  user      User    @relation(fields: [userId], references: [id])
+  branch    Branch  @relation(fields: [branchId], references: [id])
+
+  @@unique([userId, branchId])
+}
+
+model UserArea {
+  id      String @id @default(cuid())
+  userId  String
+  areaId  String
+
+  user    User   @relation(fields: [userId], references: [id])
+  area    Area   @relation(fields: [areaId], references: [id])
+
+  @@unique([userId, areaId])
+}
+
+// =============
+// Pacientes y órdenes
+// =============
+
+model Patient {
+  id            String    @id @default(cuid())
+  firstName     String
+  lastName      String
+  middleName    String?
+  fullName      String?
+  dob           DateTime?
+  sex           Sex?
+  idNumber      String?
+  phone         String?
+  email         String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  orders        Order[]
+}
+
+model Order {
+  id            String       @id @default(cuid())
+  folio         String       @unique
+  branchId      String
+  branch        Branch       @relation(fields: [branchId], references: [id])
+  patientId     String
+  patient       Patient      @relation(fields: [patientId], references: [id])
+  status        OrderStatus  @default(PENDIENTE)
+  priority      Priority     @default(NORMAL)
+  requestedAt   DateTime     @default(now())
+  notes         String?
+
+  createdById   String
+  createdBy     User         @relation("OrderCreatedBy", fields: [createdById], references: [id])
+
+  items         OrderItem[]
+}
+
+model OrderItem {
+  id              String          @id @default(cuid())
+  orderId         String
+  order           Order           @relation(fields: [orderId], references: [id])
+
+  testId          String
+  test            TestDefinition  @relation(fields: [testId], references: [id])
+
+  assignedAreaId  String
+  assignedArea    Area            @relation("AreaAssignedItems", fields: [assignedAreaId], references: [id])
+
+  status          OrderStatus     @default(PENDIENTE)
+
+  sampleId        String?         @unique
+  sample          Sample?         @relation("OrderItemSample", fields: [sampleId], references: [id])
+
+  results         ResultValue[]
+}
+
+model Sample {
+  id              String     @id @default(cuid())
+  barcode         String     @unique
+  specimenType    String
+  collectedAt     DateTime?
+
+  collectedById   String?
+  collectedBy     User?      @relation("SampleCollectedBy", fields: [collectedById], references: [id])
+
+  orderItem       OrderItem? @relation("OrderItemSample")
+}
+
+// =============
+// Catálogo de pruebas, campos y equipos
+// =============
+
+model TestDefinition {
+  id          String            @id @default(cuid())
+  code        String
+  name        String
+  areaId      String
+  area        Area              @relation(fields: [areaId], references: [id])
+  isActive    Boolean           @default(true)
+
+  fields      FieldDefinition[]
+  orderItems  OrderItem[]
+
+  @@unique([areaId, code])
+}
+
+model FieldDefinition {
+  id            String     @id @default(cuid())
+  testId        String
+  test          TestDefinition @relation(fields: [testId], references: [id])
+  name          String
+  label         String
+  unit          String?
+  dataType      DataType
+  referenceMin  Float?
+  referenceMax  Float?
+  options       Json?       // Para ENUM u opciones
+  decimals      Int?        // Para redondeo de números
+  displayOrder  Int         @default(0)
+
+  resultValues  ResultValue[]
+
+  @@unique([testId, name])
+}
+
+model Instrument {
+  id           String   @id @default(cuid())
+  name         String
+  model        String?
+  isActive     Boolean  @default(true)
+
+  branchId     String
+  branch       Branch   @relation(fields: [branchId], references: [id])
+
+  areaId       String
+  area         Area     @relation(fields: [areaId], references: [id])
+
+  capabilities Json?
+}
+
+model ResultValue {
+  id               String     @id @default(cuid())
+  orderItemId      String
+  orderItem        OrderItem  @relation(fields: [orderItemId], references: [id])
+
+  fieldId          String
+  field            FieldDefinition @relation(fields: [fieldId], references: [id])
+
+  valueJson        Json
+  unitOverride     String?
+  comment          String?
+  isFlagged        Boolean   @default(false)
+
+  validatedById    String?
+  validatedBy      User?     @relation("ResultValidatedBy", fields: [validatedById], references: [id])
+  validatedAt      DateTime?
+
+  createdAt        DateTime  @default(now())
+}
+
+// =============
+// Chat interno y auditoría
+// =============
+
+model Conversation {
+  id             String              @id @default(cuid())
+  name           String?
+  isGroup        Boolean             @default(false)
+  branchId       String?
+  branch         Branch?             @relation(fields: [branchId], references: [id])
+  areaId         String?
+  area           Area?               @relation(fields: [areaId], references: [id])
+  createdById    String
+  createdBy      User                @relation("ConversationCreatedBy", fields: [createdById], references: [id])
+  createdAt      DateTime            @default(now())
+
+  participants   UserConversation[]
+  messages       Message[]
+}
+
+model UserConversation {
+  id              String        @id @default(cuid())
+  conversationId  String
+  userId          String
+
+  conversation    Conversation  @relation(fields: [conversationId], references: [id])
+  user            User          @relation(fields: [userId], references: [id])
+
+  @@unique([conversationId, userId])
+}
+
+model Message {
+  id              String        @id @default(cuid())
+  conversationId  String
+  conversation    Conversation  @relation(fields: [conversationId], references: [id])
+  senderId        String
+  sender          User          @relation(fields: [senderId], references: [id])
+  content         String?
+  attachments     Json?
+  isUrgent        Boolean       @default(false)
+  createdAt       DateTime      @default(now())
+}
+
+model AuditLog {
+  id           String   @id @default(cuid())
+  actorId      String?
+  actor        User?    @relation(fields: [actorId], references: [id])
+  action       String
+  entityType   String
+  entityId     String
+  before       Json?
+  after        Json?
+  createdAt    DateTime @default(now())
+}
